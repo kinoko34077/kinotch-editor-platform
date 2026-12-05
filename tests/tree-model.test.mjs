@@ -170,3 +170,95 @@ test('failed view recovery is distinguished from a rolled-back successful view',
   ),error=>error.recoveryFailed===true);
   assert.equal(m.exportJSON(),snapshot,'model is not restored on a view recovery failure');
 });
+
+
+test('committed history and current indexes stay isolated across edits, undo, redo and rollback',()=>{
+  const input=structuredClone(fixture);
+  const m=createTreeModel(input,registry);
+  input[1].local.spacing=999;
+  input[3].parentId='root';
+  const mutateReads=()=>{
+    m.nodes[1].local.spacing=999;
+    m.getNode('card-a').parentId='root';
+    const children=m.children('section-a');
+    children[0].local.spacing=999;
+    children.reverse();
+  };
+  const original=m.nodes;
+  mutateReads();
+  assert.deepEqual(m.nodes,original);
+  m.setOverride('section-a','spacing',18);
+  m.move('card-a','section-a','card-b');
+  const committed=m.nodes;
+  mutateReads();
+  assert.deepEqual(m.children('section-a').map(n=>n.id),['section-b','card-a','card-b']);
+  assert.deepEqual(m.effective('card-a','spacing'),{value:18,origin:'ancestor',sourceId:'section-a'});
+  assert.equal(m.undo(),true);
+  assert.equal(m.getNode('card-a').parentId,'section-b');
+  assert.deepEqual(m.children('section-b').map(n=>n.id),['card-a']);
+  const before=m.exportJSON();
+  assert.throws(()=>m.transact(()=>{
+    m.redo();
+    m.setOverride('section-a','spacing',31);
+  },()=>{if(m.effective('card-a','spacing').value===31)throw Error('projection');}),
+  e=>e.projectionRollback===true);
+  assert.equal(m.exportJSON(),before);
+  assert.equal(m.getNode('card-a').parentId,'section-b');
+  assert.deepEqual(m.children('section-b').map(n=>n.id),['card-a']);
+  assert.equal(m.redo(),true);
+  assert.deepEqual(m.nodes,committed);
+  mutateReads();
+  assert.deepEqual(m.nodes,committed);
+  assert.equal(m.undo(),true);
+  assert.equal(m.undo(),true);
+  assert.deepEqual(m.nodes,original);
+  assert.deepEqual(m.children('missing'),[]);
+});
+
+test('history retains only 50 edits and resets redo after a new edit',()=>{
+  const m=createTreeModel(fixture,registry);
+  for(let i=1;i<=55;i++)assert.equal(m.setOverride('section-a','spacing',i),true);
+  for(let i=0;i<50;i++)assert.equal(m.undo(),true);
+  assert.equal(m.undo(),false);
+  assert.equal(m.effective('card-a','spacing').value,5);
+  assert.equal(m.redo(),true);
+  assert.equal(m.effective('card-a','spacing').value,6);
+  m.rename('card-a','layerName','new branch');
+  assert.equal(m.redo(),false);
+});
+
+test('3000-node generated tree lookup and child order match independent linear reference',()=>{
+  const nodes=[node('root','page',null),node('section-a','section','root'),node('section-b','section','section-a')];
+  nodes[1].local.spacing=18;
+  nodes[2].local.spacing=24;
+  for(let i=0;i<2997;i++){
+    const card=node('card-'+i,'card',i%2?'section-a':'section-b');
+    if(i%7===0)card.local.spacing=i;
+    nodes.push(card);
+  }
+  const m=createTreeModel(nodes,registry);
+  const check=()=>{
+    const snap=m.nodes;
+    for(const row of snap){
+      const parents=snap.filter(x=>x.parentId===row.id);
+      assert.deepEqual(m.children(row.id),parents);
+      assert.deepEqual(m.getNode(row.id),row);
+      let p=row,expected;
+      while(p){
+        if(Object.hasOwn(p.local,'spacing')){
+          expected={value:p.local.spacing,origin:p===row?'local':'ancestor',sourceId:p.id};
+          break;
+        }
+        p=snap.find(x=>x.id===p.parentId);
+      }
+      expected??=Object.hasOwn(registry.types[row.typeId].defaults,'spacing')?
+        {value:registry.types[row.typeId].defaults.spacing,origin:'type',sourceId:row.typeId}:
+        {value:0,origin:'global',sourceId:null};
+      assert.deepEqual(m.effective(row.id,'spacing'),expected);
+    }
+  };
+  check();
+  m.move('card-0','section-a','card-1');check();
+  m.undo();check();
+  m.redo();check();
+});
