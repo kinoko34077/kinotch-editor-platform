@@ -34,3 +34,28 @@ test('3000-element model transactions, stable IDs, order and exact read-only sna
   }));
   // Real GrapesJS 3000-DOM paint/drag/scroll performance is NOT proven here.
 });
+
+
+test('layout history remains isolated with shared private snapshots and batch validation',()=>{
+  const input=structuredClone(seed.slice(0,3)),m=createLayoutModel(input);
+  const original=m.elements;
+  input[0].geometry.x=999;
+  m.elements[0].geometry.x=999;
+  const geom={...original[0].geometry,x:99};
+  assert.equal(m.update(original[0].id,geom),true);
+  geom.x=12345;
+  assert.equal(m.elements[0].geometry.x,99);
+  const committed=m.exportJSON();
+  assert.throws(()=>m.updateMany([{id:original[0].id,geometry:geom},{id:'missing',geometry:geom}]),/unknown/);
+  assert.equal(m.exportJSON(),committed);
+  assert.equal(m.updateMany([{id:original[0].id,geometry:m.elements[0].geometry}]),false);
+  assert.equal(m.exportJSON(),committed);
+  m.reorder(original[2].id,original[0].id);
+  const moved=m.elements;
+  m.elements[0].geometry.x=444;
+  m.undo();assert.equal(m.elements[0].geometry.x,99);
+  m.undo();assert.deepEqual(m.elements,original);
+  m.redo();m.redo();assert.deepEqual(m.elements,moved);
+  m.undo();m.update(original[0].id,{...original[0].geometry,x:37});
+  assert.equal(m.redo(),false);
+});

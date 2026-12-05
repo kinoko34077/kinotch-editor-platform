@@ -88,6 +88,17 @@ function validate(nodes,registry,propertyValue){
       p=p.parentId===null?null:byId.get(p.parentId);
     }
   }
+  return byId;
+}
+// Index only the current private snapshot, never each retained history entry.
+function indexNodes(nodes,byId=new Map(nodes.map(n=>[n.id,n]))){
+  const children=new Map();
+  for(const node of nodes){
+    let siblings=children.get(node.parentId);
+    if(!siblings){siblings=[];children.set(node.parentId,siblings);}
+    siblings.push(node);
+  }
+  return {byId,children};
 }
 export function parseTreeSnapshotJSON(source,registry){
   if(typeof source!=='string'||source.length>2000000)throw new TypeError('invalid snapshot size');
@@ -105,6 +116,7 @@ export function createTreeModel(initial,registry){
   const propertyValue=registryCheck(registry);
   validate(initial,registry,propertyValue);
   let current=clone(initial),revision=0;
+  let index=indexNodes(current);
   const undo=[],redo=[];
   const lookup=(nodes,id)=>nodes.find(n=>n.id===id);
   const requireNode=(nodes,id)=>{
@@ -112,38 +124,41 @@ export function createTreeModel(initial,registry){
     if(!found)throw new TypeError('unknown element: '+id);
     return found;
   };
+  function requireCurrent(id){
+    const found=index.byId.get(id);
+    if(!found)throw new TypeError('unknown element: '+id);
+    return found;
+  }
+  // Committed snapshots are never mutated: apply changes only a private draft.
+  // Public reads remain isolated copies, and history retains prior snapshots.
   function apply(action){
     const draft=clone(current);
     action(draft);
-    validate(draft,registry,propertyValue);
+    const byId=validate(draft,registry,propertyValue);
     if(JSON.stringify(draft)===JSON.stringify(current))return false;
-    undo.push(clone(current));
+    const nextIndex=indexNodes(draft,byId);
+    undo.push(current);
     if(undo.length>50)undo.shift();
-    redo.length=0;current=draft;revision++;return true;
+    redo.length=0;current=draft;index=nextIndex;revision++;return true;
   }
   function step(from,to){
     if(!from.length)return false;
-    to.push(clone(current));if(to.length>50)to.shift();
-    current=from.pop();revision++;return true;
-  }
-  function lineage(id){
-    const target=requireNode(current,id),ancestors=[];
-    let next=target.parentId;
-    while(next!==null){
-      const parent=requireNode(current,next);
-      ancestors.push(parent);next=parent.parentId;
-    }
-    return ancestors;
+    const nextIndex=indexNodes(from[from.length-1]);
+    to.push(current);if(to.length>50)to.shift();
+    current=from.pop();index=nextIndex;revision++;return true;
   }
   function effective(id,field){
-    const node=requireNode(current,id),rule=registry.properties[field];
+    const node=requireCurrent(id),rule=registry.properties[field];
     if(!own(registry.properties,field)||!rule||(rule.types&&!rule.types.includes(node.typeId)))
       throw new TypeError('unsupported field');
     if(own(node.local,field))return {value:node.local[field],origin:'local',sourceId:node.id};
     if(rule.inheritable){
-      for(const ancestor of lineage(id)){
+      let next=node.parentId;
+      while(next!==null){
+        const ancestor=requireCurrent(next);
         if((!rule.types||rule.types.includes(ancestor.typeId))&&own(ancestor.local,field))
           return {value:ancestor.local[field],origin:'ancestor',sourceId:ancestor.id};
+        next=ancestor.parentId;
       }
     }
     const defaults=registry.types[node.typeId].defaults||{};
@@ -202,10 +217,11 @@ export function createTreeModel(initial,registry){
     if(typeof mutate!=='function'||typeof project!=='function')
       throw new TypeError('transaction requires mutation and projection');
     const checkpoint={
-      nodes:clone(current),revision,undo:undo.slice(),redo:redo.slice()
+      nodes:current,index,revision,undo:undo.slice(),redo:redo.slice()
     };
     const restore=()=>{
       current=checkpoint.nodes;
+      index=checkpoint.index;
       revision=checkpoint.revision;
       undo.splice(0,undo.length,...checkpoint.undo);
       redo.splice(0,redo.length,...checkpoint.redo);
@@ -230,8 +246,8 @@ export function createTreeModel(initial,registry){
   return {
     get revision(){return revision;},
     get nodes(){return clone(current);},
-    getNode(id){return clone(requireNode(current,id));},
-    children(parentId){return clone(current.filter(n=>n.parentId===parentId));},
+    getNode(id){return clone(requireCurrent(id));},
+    children(parentId){return clone(index.children.get(parentId)||[]);},
     effective,rename,setOverride,resetOverride,move,transact,
     undo:()=>step(undo,redo),redo:()=>step(redo,undo),
     exportJSON(){return JSON.stringify({schema:'editor-tree-m2.v1',revision,nodes:current});}

@@ -42,6 +42,8 @@ export function createLayoutModel(initial) {
     unique.add(e.id);
     return { id: e.id, label: String(e.label), geometry: safeGeom(e.geometry) };
   });
+  // Committed snapshots are private; edits replace arrays/changed elements.
+  // Only external reads need copies. History can retain the old snapshot.
   const undo = [], redo = [];
   let revision = 0;
   function update(id, geometry, expectedRevision = revision) {
@@ -50,7 +52,7 @@ export function createLayoutModel(initial) {
     if (pos < 0) throw new TypeError('unknown element');
     const nextGeometry = safeGeom(geometry);
     if (JSON.stringify(nextGeometry) === JSON.stringify(current[pos].geometry)) return false;
-    undo.push(clone(current));
+    undo.push(current);
     if (undo.length > 50) undo.shift();
     redo.length = 0;
     current = current.map((e, i) => i === pos ? { ...e, geometry: nextGeometry } : e);
@@ -61,14 +63,15 @@ export function createLayoutModel(initial) {
   function updateMany(entries, expectedRevision = revision) {
     if (expectedRevision !== revision) throw new Error('stale state revision');
     if (!Array.isArray(entries) || !entries.length) throw new TypeError('no updates');
+    const byId = new Map(current.map(e => [e.id,e]));
     const nextById = new Map();
     for (const item of entries) {
       if (!item || typeof item.id !== 'string' || nextById.has(item.id)) throw new TypeError('invalid or duplicate update target');
-      if (!current.some(e => e.id === item.id)) throw new TypeError('unknown element');
+      if (!byId.has(item.id)) throw new TypeError('unknown element');
       nextById.set(item.id, safeGeom(item.geometry));
     }
-    if (![...nextById].some(([id, g]) => JSON.stringify(current.find(e => e.id === id).geometry) !== JSON.stringify(g))) return false;
-    undo.push(clone(current));
+    if (![...nextById].some(([id, g]) => JSON.stringify(byId.get(id).geometry) !== JSON.stringify(g))) return false;
+    undo.push(current);
     if (undo.length > 50) undo.shift();
     redo.length = 0;
     current = current.map(e => nextById.has(e.id) ? {...e, geometry: nextById.get(e.id)} : e);
@@ -84,7 +87,7 @@ export function createLayoutModel(initial) {
     const next = current.filter(e => e.id !== sourceId);
     next.splice(next.findIndex(e => e.id === beforeId), 0, from);
     if (next.every((e, i) => e.id === current[i].id)) return false;
-    undo.push(clone(current));
+    undo.push(current);
     if (undo.length > 50) undo.shift();
     redo.length = 0;
     current = next;
@@ -93,7 +96,7 @@ export function createLayoutModel(initial) {
   }
   function step(from, to) {
     if (!from.length) return false;
-    to.push(clone(current));
+    to.push(current);
     current = from.pop();
     revision++;
     return true;

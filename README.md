@@ -18,6 +18,8 @@ A public, reusable, user-first visual UI editing platform for KiNoTch. applicati
 
 ## Status (2026-11-23)
 
+The bounded pure-model optimization (#23) keeps prior private snapshots in history instead of cloning them again; layout batch lookup uses a local Map and the tree model indexes only the current snapshot. Existing isolated getters, validation, rollback and document schema are unchanged. This does not establish product M2, physical-device performance or consumer acceptance.
+
 **Isolated research checkpoints are merged into `main`; the platform is not production-ready.** The adopted library composition is unchanged.
 
 - M0 bounded GrapesJS / Moveable / Selecto / dnd-kit interaction spike and existing model behavior are retained. [Research PR #14](https://github.com/kinoko34077/kinotch-editor-platform/pull/14) provides a bounded typed tree/inheritance data model; [PR #16](https://github.com/kinoko34077/kinotch-editor-platform/pull/16) covers simulated Chrome touch only.
