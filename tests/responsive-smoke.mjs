@@ -77,6 +77,78 @@ try{
           'Touch swipe over layer label changed model data');
         assert.equal(afterTouch.revision,beforeTouch.revision,
           'Touch swipe accidentally committed an edit revision');
+
+        // Exercise the distinct dnd-kit reorder handle with real Chrome touch
+        // input; the label swipe above only proves that scrolling gestures do
+        // not accidentally edit the document.
+        await page.evaluate(()=>{
+          window.__dndPointerCancels=0;
+          document.addEventListener('pointercancel',()=>window.__dndPointerCancels++,{capture:true});
+          document.querySelector('#layers').addEventListener('pointerdown',ev=>{
+            if(ev.target.closest('li[data-id="block-c"] > button'))
+              ev.currentTarget.dataset.lastReorderPointerType=ev.pointerType;
+          },{capture:true});
+        });
+        await page.getByRole('button',{name:'JSONを表示'}).click();
+        const beforeReorder=JSON.parse(await page.locator('#dump').textContent());
+        const beforeLayerOrder=await page.locator('#layers > li').evaluateAll(items=>items.map(item=>item.dataset.id));
+        const beforeCanvasOrder=await page.frameLocator('#canvas iframe').locator('[data-spike-id]')
+          .evaluateAll(items=>items.map(item=>item.getAttribute('data-spike-id')));
+        const handle=await page.locator('#layers > li[data-id="block-c"] > button').first().boundingBox();
+        const target=await page.locator('#layers > li[data-id="block-a"] [data-select-id="block-a"]').boundingBox();
+        assert(handle&&target,'touch reorder source handle or target is not visible');
+        const start={x:handle.x+handle.width/2,y:handle.y+handle.height/2};
+        const end={x:target.x+target.width/2,y:target.y+target.height/2};
+        const drag=await ctx.newCDPSession(page);
+        try{
+          await drag.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...start,id:1}]});
+          // dnd-kit 0.5.0 uses a 250 ms touch activation delay; hold still
+          // longer than that so a deliberate handle press is not classified
+          // as the scroll gesture tested above.
+          await new Promise(resolve=>setTimeout(resolve,300));
+          for(let step=1;step<=8;step++){
+            await drag.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{
+              x:start.x+(end.x-start.x)*step/8,y:start.y+(end.y-start.y)*step/8,id:1
+            }]});
+            await new Promise(resolve=>setTimeout(resolve,25));
+          }
+          await drag.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        }finally{await drag.detach();}
+        const expectedOrder=['block-c','block-a','block-b'];
+        await within(page.waitForFunction(expected=>{
+          const status=document.querySelector('#status')?.textContent||'';
+          const order=[...document.querySelectorAll('#layers > li')].map(item=>item.dataset.id);
+          return status.includes('dnd-kit:')&&order.length===expected.length&&
+            order.every((id,index)=>id===expected[index]);
+        },expectedOrder,{timeout:8000}),9000,'touch-reorder-settled');
+        assert.equal(await page.locator('#layers').getAttribute('data-last-reorder-pointer-type'),'touch',
+          'reorder handle did not receive a real Chrome touch pointer');
+        assert.equal(await page.evaluate(()=>window.__dndPointerCancels),0,
+          'browser canceled the deliberate handle drag');
+        await page.getByRole('button',{name:'JSONを表示'}).click();
+        const afterReorder=JSON.parse(await page.locator('#dump').textContent());
+        assert.deepEqual(afterReorder.elements.map(item=>item.id),expectedOrder,
+          'touch reorder did not update the canonical layout model');
+        assert.equal(afterReorder.revision,beforeReorder.revision+1,
+          'touch reorder must commit one model revision');
+        assert.deepEqual(await page.locator('#layers > li').evaluateAll(items=>items.map(item=>item.dataset.id)),
+          expectedOrder,'touch reorder did not update layer order');
+        assert.deepEqual(await page.frameLocator('#canvas iframe').locator('[data-spike-id]')
+          .evaluateAll(items=>items.map(item=>item.getAttribute('data-spike-id'))),expectedOrder,
+        'touch reorder did not update GrapesJS component order');
+
+        await page.locator('#undo').click();
+        await page.getByRole('button',{name:'JSONを表示'}).click();
+        const afterUndo=JSON.parse(await page.locator('#dump').textContent());
+        assert.deepEqual(afterUndo.elements.map(item=>item.id),beforeReorder.elements.map(item=>item.id),
+          'Undo after touch reorder did not restore canonical order');
+        assert.equal(afterUndo.revision,beforeReorder.revision+2,
+          'Undo after touch reorder must commit one new revision');
+        assert.deepEqual(await page.locator('#layers > li').evaluateAll(items=>items.map(item=>item.dataset.id)),
+          beforeLayerOrder,'Undo after touch reorder did not restore layer order');
+        assert.deepEqual(await page.frameLocator('#canvas iframe').locator('[data-spike-id]')
+          .evaluateAll(items=>items.map(item=>item.getAttribute('data-spike-id'))),beforeCanvasOrder,
+        'Undo after touch reorder did not restore GrapesJS component order');
       }
       assert.deepEqual(errors,[],'runtime exceptions on simulated mobile '+width+': '+errors.join('; '));
       measured.push({width,scrollWidth:rect.docScrollWidth,canvasWidth:Math.round(rect.canvas.width),
