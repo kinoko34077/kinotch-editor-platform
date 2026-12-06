@@ -104,3 +104,32 @@ test('snapshot rejects unknown schema, injected script, duplicates and invalid g
   assert.throws(()=>parseLayoutSnapshotJSON(JSON.stringify({...data,elements:[{...data.elements[0],label:{html:'<img onerror=x>'}}]})),/element/);
   assert.deepEqual(m.elements,seed);
 });
+
+test('finite geometry equality keeps signed zero no-op and preserves redo',()=>{
+  const zero={x:0,y:-0,width:140,height:70};
+  const m=createLayoutModel([{...seed[0],geometry:zero}]);
+  assert.equal(m.update('block-a',{x:-0,y:0,width:140,height:70}),false);
+  assert.equal(m.revision,0);
+  assert.equal(m.update('block-a',{...zero,x:1.25}),true);
+  assert.equal(m.undo(),true);
+  const revision=m.revision;
+  assert.equal(m.updateMany([{id:'block-a',geometry:{...zero,x:-0,y:0}}]),false);
+  assert.equal(m.revision,revision);
+  assert.equal(m.redo(),true);
+  assert.equal(m.elements[0].geometry.x,1.25);
+});
+test('unchanged large batch and direct export preserve exact snapshot and isolated getter',()=>{
+  const initial=Array.from({length:3000},(_,i)=>({id:'e-'+i,label:'Node '+i,geometry:{x:i,y:-i,width:10,height:20}}));
+  const m=createLayoutModel(initial);
+  const before=m.exportJSON();
+  assert.equal(before,JSON.stringify({schema:'m0-layout-poc.v1',revision:0,elements:initial}));
+  const entries=initial.map(e=>({id:e.id,geometry:e.geometry}));
+  assert.equal(m.updateMany(entries),false);
+  assert.equal(m.exportJSON(),before);
+  assert.equal(m.undo(),false);
+  const copy=m.elements;copy[0].geometry.x=900;
+  assert.equal(m.exportJSON(),before);
+  assert.throws(()=>m.updateMany([{id:'e-0',geometry:{x:5,y:0,width:10,height:20}},
+    {id:'e-2999',geometry:{x:0,y:0,width:0,height:20}}]),/size out of range/);
+  assert.equal(m.exportJSON(),before);
+});
