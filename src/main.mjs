@@ -292,7 +292,7 @@ editor.on('load',()=>{
   const list=document.querySelector('#layers');
   const manager=new DragDropManager();const registers=[];
   for(const element of seed){const li=document.createElement('li');li.dataset.id=element.id;
-    const handle=document.createElement('button');handle.type='button';handle.textContent='↕';handle.setAttribute('aria-label',`${element.label} を並べ替え`);
+    const handle=document.createElement('button');handle.type='button';handle.className='layer-drag-handle';handle.textContent='↕';handle.setAttribute('aria-label',`${element.label} を並べ替え`);
     // Keyboard-available, explicit multi-select route. Selecto's documented
     // setSelectedTargets API does not itself emit a selection event, so sync both views.
     const label=document.createElement('button');
