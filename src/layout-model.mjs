@@ -1,5 +1,6 @@
 /** Dependency-free bounded state for a proof-of-concept; not a production document schema. */
 const finite = n => Number.isFinite(n);
+const sameGeom = (a,b) => a.x===b.x && a.y===b.y && a.width===b.width && a.height===b.height;
 const safeGeom = g => {
   if (!g || !['x', 'y', 'width', 'height'].every(k => finite(g[k]))) throw new TypeError('non-finite geometry');
   if (Math.abs(g.x) > 100000 || Math.abs(g.y) > 100000) throw new RangeError('position out of range');
@@ -51,7 +52,7 @@ export function createLayoutModel(initial) {
     const pos = current.findIndex(e => e.id === id);
     if (pos < 0) throw new TypeError('unknown element');
     const nextGeometry = safeGeom(geometry);
-    if (JSON.stringify(nextGeometry) === JSON.stringify(current[pos].geometry)) return false;
+    if (sameGeom(nextGeometry, current[pos].geometry)) return false;
     undo.push(current);
     if (undo.length > 50) undo.shift();
     redo.length = 0;
@@ -70,7 +71,11 @@ export function createLayoutModel(initial) {
       if (!byId.has(item.id)) throw new TypeError('unknown element');
       nextById.set(item.id, safeGeom(item.geometry));
     }
-    if (![...nextById].some(([id, g]) => JSON.stringify(byId.get(id).geometry) !== JSON.stringify(g))) return false;
+    let changed = false;
+    for (const [id,g] of nextById) {
+      if (!sameGeom(byId.get(id).geometry,g)) { changed = true; break; }
+    }
+    if (!changed) return false;
     undo.push(current);
     if (undo.length > 50) undo.shift();
     redo.length = 0;
@@ -105,7 +110,7 @@ export function createLayoutModel(initial) {
     get revision() { return revision; },
     get elements() { return clone(current); },
     update, updateMany, reorder, undo: () => step(undo, redo), redo: () => step(redo, undo),
-    exportJSON() { return JSON.stringify({ schema: 'm0-layout-poc.v1', revision, elements: clone(current) }); },
+    exportJSON() { return JSON.stringify({ schema: 'm0-layout-poc.v1', revision, elements: current }); },
     staticImport() { throw new Error('Import intentionally disabled until document validation and migration contract are defined'); }
   };
 }
