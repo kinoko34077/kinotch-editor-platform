@@ -102,10 +102,10 @@ try{
         const drag=await ctx.newCDPSession(page);
         try{
           await drag.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...start,id:1}]});
-          // dnd-kit 0.5.0 uses a 250 ms touch activation delay; hold still
-          // longer than that so a deliberate handle press is not classified
-          // as the scroll gesture tested above.
-          await new Promise(resolve=>setTimeout(resolve,300));
+          // Wait for the configured dnd-kit accessibility state to confirm
+          // activation; a fixed sleep can be too short on a loaded CI runner.
+          await page.waitForFunction(()=>[...document.querySelectorAll('#layers .layer-drag-handle')]
+            .some(handle=>handle.getAttribute('aria-pressed')==='true'),null,{timeout:5000});
           for(let step=1;step<=8;step++){
             await drag.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{
               x:start.x+(end.x-start.x)*step/8,y:start.y+(end.y-start.y)*step/8,id:1
