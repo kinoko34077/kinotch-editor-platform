@@ -1,20 +1,11 @@
 /** Chrome real GrapesJS iframe hierarchy + model single-owner test. */
-import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
-const proc=spawn(process.platform==='win32'?'npm.cmd':'npm',['run','dev','--','--port','5178','--strictPort'],
- {stdio:['ignore','pipe','pipe'],detached:process.platform!=='win32'});
-let output='';for(const stream of [proc.stdout,proc.stderr])stream.on('data',x=>{output+=String(x).slice(0,1000);if(output.length>5000)output=output.slice(-5000);});
+import {startViteServer} from './vite-server.mjs';
+const vite=await startViteServer(5178);
 let browser;
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 try{
- let ready=false;
- for(let i=0;i<60;i++){
-   if(proc.exitCode!==null)throw Error('Vite failed '+output);
-   try{if((await fetch('http://127.0.0.1:5178/tree-bind.html')).ok){ready=true;break;}}catch{}
-   await pause(250);
- }
- assert(ready,'Vite not ready: '+output);
  browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  const page=await browser.newPage({viewport:{width:1200,height:850}});
  const errors=[];page.on('pageerror',err=>errors.push(err.message));
@@ -48,6 +39,22 @@ try{
  assert.equal(grapeshot.attributes['data-tree-source-id'],'card','source ID missing from model');
  assert(grapeshot.projectJSON.includes('literal <strong>safe</strong>'),'project save omits literal text');
  assert(!grapeshot.html.includes('<strong>safe</strong>'),'literal text exported as active markup');
+ // Updating an existing text component must remain literal in the live frame,
+ // GrapesJS model/export, and the later project reload.
+ const updatedLiteral='updated </span><img src=x onerror=1> & literal';
+ await page.locator('[data-tree-cmd="set-text"]').click();
+ assert.match(await page.locator('#tree-bind-status').textContent(),/^TREE_BOUND_READY/);
+ assert((await item('card-a').textContent()).includes(updatedLiteral),'updated literal text did not reach the live frame');
+ assert.equal(await item('card-a').locator('img').count(),0,'updated literal text became active markup');
+ const updatedExport=await page.evaluate(()=>{
+   const editor=window.__treeBinding.editor;
+   const cmp=editor.getWrapper().find('[data-tree-node-id="card-a"]')[0];
+   return {text:cmp.components().at(0).components().at(0).get('content'),
+     projectJSON:JSON.stringify(editor.getProjectData()),html:editor.getHtml()};
+ });
+ assert.equal(updatedExport.text,updatedLiteral,'updated literal text missing from GrapesJS model');
+ assert(updatedExport.projectJSON.includes(updatedLiteral),'updated literal text missing from saved project');
+ assert(!updatedExport.html.includes('<img src=x onerror=1>'),'updated literal text exported as active markup');
  const nestedBefore=await item('card-a').evaluate(el=>el.parentElement?.dataset?.treeNodeId);
  assert.equal(nestedBefore,'section-b','Card A should physically nest inside Section B');
  const padding=id=>item(id).evaluate(el=>parseFloat(getComputedStyle(el).paddingLeft));
@@ -105,20 +112,38 @@ try{
  assert(reloadFrame,'project reload did not create a new GrapesJS hierarchy');
  const reloadItem=id=>reloadFrame.locator('[data-tree-node-id="'+id+'"]');
  assert.equal(await reloadFrame.locator('[data-tree-node-id]').count(),5,'model reload lost elements');
- assert((await reloadItem('card-a').textContent()).includes('<strong>safe</strong>'),
-   'model reload lost rendered text');
- assert.equal(await reloadItem('card-a').locator('strong').count(),0,
-   'model reload executed literal markup');
+ assert((await reloadItem('card-a').textContent()).includes(updatedLiteral),
+   'model reload lost the current rendered text');
+ assert.equal(await reloadItem('card-a').locator('img').count(),0,
+   'project reload activated updated literal markup');
+ const reloadedExport=await page.evaluate(()=>({
+   projectJSON:JSON.stringify(window.__treeBinding.editor.getProjectData()),
+   html:window.__treeBinding.editor.getHtml()
+ }));
+ assert(reloadedExport.projectJSON.includes(updatedLiteral),'reloaded project lost updated literal text');
+ assert(!reloadedExport.html.includes('<img src=x onerror=1>'),
+   'reloaded project exported updated literal text as active markup');
  assert.equal(await reloadItem('card-a').evaluate(el=>parseFloat(getComputedStyle(el).paddingLeft)),
    77,'model reload lost projected spacing');
  assert.equal(await reloadItem('card-a').getAttribute('data-tree-source-id'),'section-b',
    'model reload lost provenance');
+
+ // Continued editing must project into the loaded component tree without
+ // duplicating the serialized nodes or mutating detached pre-reload models.
+ await page.locator('[data-tree-cmd="after-reload"]').click();
+ assert.match(await page.locator('#tree-bind-status').textContent(),/^TREE_BOUND_READY/,
+   'projection did not rebind after project reload');
+ assert.equal(await reloadFrame.locator('[data-tree-node-id]').count(),5,
+   'post-reload edit duplicated or removed GrapesJS nodes');
+ assert.equal(await reloadItem('card-a').evaluate(el=>parseFloat(getComputedStyle(el).paddingLeft)),
+   24,'post-reload edit did not update the loaded GrapesJS tree');
+ assert.equal(await page.evaluate(()=>window.__treeBinding.model.effective('card-a','spacing').value),24,
+   'post-reload edit did not commit to the canonical tree model');
 
  assert.deepEqual(errors,[],'uncaught browser errors');
  console.log('TREE_GRAPES_BIND_PASS '+JSON.stringify({nodes:5,depth:4,physicalParentMove:true,
    dynamicCSSInheritance:true,undo:true,unsafeHTMLInert:true}));
 }finally{
  if(browser)await browser.close();
- if(proc.pid){try{if(process.platform==='win32')proc.kill();else process.kill(-proc.pid,'SIGTERM');}catch{}}
- proc.stdout?.destroy();proc.stderr?.destroy();
+ await vite.stop();
 }

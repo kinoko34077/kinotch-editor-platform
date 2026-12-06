@@ -1,15 +1,10 @@
 // Simulated touch/viewport proof in desktop Chrome. NOT physical iPhone Safari.
-import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
+import {startViteServer} from './vite-server.mjs';
 
 const port=5176,origin='http://127.0.0.1:'+port+'/';
-const server=spawn(process.platform==='win32'?'npm.cmd':'npm',['run','dev','--','--port',String(port),'--strictPort'],
-  {stdio:['ignore','pipe','pipe'],detached:process.platform!=='win32'});
-let output='';
-server.stdout.on('data',x=>output+=String(x).slice(0,1200));
-server.stderr.on('data',x=>output+=String(x).slice(0,1200));
-const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const vite=await startViteServer(port);
 function within(promise,ms,phase){
   let timer;
   return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Mobile viewport timeout: '+phase)),ms);})])
@@ -18,13 +13,6 @@ function within(promise,ms,phase){
 
 let browser;
 try{
-  let ready=false;
-  for(let i=0;i<50;i++){
-    if(server.exitCode!==null)throw new Error('Vite failed: '+output);
-    try{const r=await fetch(origin);if(r.ok){ready=true;break;}}catch{}
-    await sleep(250);
-  }
-  assert(ready,'Vite did not start '+output);
   browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
   const widths=[320,375,390,430,768];
   const measured=[];
@@ -99,8 +87,5 @@ try{
   console.log('M0_MOBILE_VIEWPORT_CHROME_SIMULATION_PASS '+JSON.stringify(measured));
 }finally{
   if(browser)await within(browser.close(),15000,'browser-close');
-  if(process.platform!=='win32'){
-    try{process.kill(-server.pid,'SIGTERM');}catch{server.kill('SIGTERM');}
-  }else server.kill('SIGTERM');
-  server.stdout.destroy();server.stderr.destroy();
+  await vite.stop();
 }
