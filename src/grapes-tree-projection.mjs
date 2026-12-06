@@ -4,9 +4,18 @@
  */
 export function createGrapesTreeProjection(editor){
   if(!editor?.getWrapper||!editor.Canvas?.getBody)throw new TypeError('GrapesJS editor required');
-  const wrapper=editor.getWrapper(),components=new Map();
   function render(model){
     if(!model?.nodes||!model?.children||!model?.effective)throw new TypeError('validated tree model required');
+    // loadProjectData replaces GrapesJS component models. Resolve the active
+    // wrapper and its serialized tree components on every render so this
+    // projection can continue editing after a project reload.
+    const wrapper=editor.getWrapper(),components=new Map();
+    for(const cmp of wrapper.find('[data-tree-node-id]')){
+      const id=cmp.getAttributes()['data-tree-node-id'];
+      if(typeof id!=='string'||!(/^[a-z][a-z0-9-]{0,60}$/).test(id)||components.has(id))
+        throw new TypeError('invalid or duplicate existing projection id');
+      components.set(id,cmp);
+    }
     const nodes=model.nodes;
     const seen=new Set();
     // Source state has been validated by createTreeModel. Still fail closed on
@@ -59,7 +68,11 @@ export function createGrapesTreeProjection(editor){
       const text=span.components().at(0);
       if(!text||text.get('type')!=='textnode')
         throw new Error('tree literal text node missing: '+item.id);
-      text.set('content',item.renderedText);
+      // GrapesJS 0.23.6's text-node view does not refresh its Text node when
+      // only `content` changes. Replace the child through the public Component
+      // collection API so the span view re-renders it as inert text.
+      if(text.get('content')!==item.renderedText)
+        span.components([{type:'textnode',content:item.renderedText}]);
       cmp.addStyle({padding:eff.value+'px'});
       cmp.addAttributes({
         'data-tree-origin':eff.origin,

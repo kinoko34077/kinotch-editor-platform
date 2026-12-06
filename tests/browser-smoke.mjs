@@ -1,22 +1,11 @@
 // Isolated M0 smoke test. Only checks local Vite + real Chrome, not physical iPhone acceptance.
-import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
+import {startViteServer} from './vite-server.mjs';
 
-const server=spawn(process.platform==='win32'?'npm.cmd':'npm',['run','dev','--','--port','5173','--strictPort'],{stdio:['ignore','pipe','pipe']});
-let output='';
-server.stdout.on('data',x=>output+=String(x).slice(0,1500));
-server.stderr.on('data',x=>output+=String(x).slice(0,1500));
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const vite=await startViteServer(5173);
 let browser;
 try{
-  let ready=false;
-  for(let i=0;i<40;i++){
-    if(server.exitCode!==null) throw new Error('Vite exited unexpectedly: '+output);
-    try{const r=await fetch('http://127.0.0.1:5173/');if(r.ok){ready=true;break;}}catch{}
-    await sleep(250);
-  }
-  assert(ready,'Vite did not become ready: '+output);
   browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
   const page=await browser.newPage({viewport:{width:1200,height:800}});
   const errors=[];
@@ -446,10 +435,5 @@ try{
   console.log(JSON.stringify({status:'BROWSER_BOOT_SMOKE_PASS',specimens,moveableControls:controls},null,2));
 }finally{
   if(browser)await browser.close();
-  server.kill('SIGTERM');
-  server.stdout?.destroy();
-  server.stderr?.destroy();
+  await vite.stop();
 }
-// The Vite npm wrapper can leave descendant stdout pipes open after successful assertions.
-// This isolated CI smoke process must terminate deterministically after all checks pass.
-process.exit(0);

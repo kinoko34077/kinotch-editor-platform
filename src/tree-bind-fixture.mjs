@@ -42,6 +42,8 @@ editor.on('load',()=>{
             else if(cmd==='set-child')model.setOverride('card-a','spacing',31);
             else if(cmd==='reset-child')model.resetOverride('card-a','spacing');
             else if(cmd==='set-near')model.setOverride('section-b','spacing',77);
+            else if(cmd==='set-text')model.rename('card-a','renderedText','updated </span><img src=x onerror=1> & literal');
+            else if(cmd==='after-reload')model.setOverride('section-b','spacing',24);
             else if(cmd==='move')model.move('card-a','section-a','card-b');
             else if(cmd==='undo')model.undo();
             else if(cmd==='invalid')model.move('section-a','card-a');
