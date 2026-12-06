@@ -19,6 +19,56 @@ try{
   await frame.waitForSelector('[data-spike-id="block-a"]',{timeout:5000});
   const specimens=await frame.locator('[data-spike-id]').count();
   assert.equal(specimens,3,'Three specimen elements must be visible in iframe');
+  const reorderC=page.locator('#layers > li[data-id="block-c"] > .layer-drag-handle').first();
+  await page.waitForFunction(()=>{
+    const handle=document.querySelector('#layers > li[data-id="block-c"] > .layer-drag-handle');
+    const descriptionId=handle?.getAttribute('aria-describedby');
+    return descriptionId&&document.getElementById(descriptionId)?.textContent;
+  },null,{timeout:5000});
+  const instructionId=await reorderC.getAttribute('aria-describedby');
+  const instructions=await page.locator(`[id="${instructionId}"]`).textContent();
+  assert.match(instructions,/Space.*Enter.*矢印キー.*Escape/,
+    'Layer reorder instructions must use the page language and document keyboard controls');
+  assert.equal(await reorderC.getAttribute('aria-roledescription'),'並べ替え可能',
+    'Layer reorder handle role description must be localized');
+  assert.equal(await reorderC.getAttribute('aria-label'),'設定欄 <strong>literal</strong> を並べ替え',
+    'Layer reorder handle must expose its Japanese item label');
+  const dndAnnouncement=page.locator('[id^="dnd-kit-announcement"]');
+  const originalLayerOrder=await page.locator('#layers > li').evaluateAll(items=>items.map(item=>item.dataset.id));
+  await reorderC.focus();await reorderC.press('Space');
+  await page.waitForFunction(()=>document.querySelector('[id^="dnd-kit-announcement"]')?.textContent.includes('並べ替えを開始'),null,{timeout:3000});
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>document.querySelector('[id^="dnd-kit-announcement"]')?.textContent.includes('取り消しました'),null,{timeout:3000});
+  await page.waitForFunction(()=>document.querySelectorAll('#layers > li').length===3,null,{timeout:3000});
+  assert.deepEqual(await page.locator('#layers > li').evaluateAll(items=>items.map(item=>item.dataset.id)),
+    originalLayerOrder,'Escape during keyboard reorder must restore the original layer order');
+  assert.equal(await page.evaluate(()=>document.activeElement?.classList.contains('layer-drag-handle')),true,
+    'Keyboard reorder cancellation must preserve focus on a reorder handle');
+  await reorderC.focus();await reorderC.press('Space');
+  for(let i=0;i<14;i++)await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('dnd-kit:'),null,{timeout:5000});
+  await page.waitForFunction(()=>document.querySelector('[id^="dnd-kit-announcement"]')?.textContent.includes('移動しました'),null,{timeout:3000});
+  await page.waitForFunction(()=>document.querySelectorAll('#layers > li').length===3,null,{timeout:3000});
+  const keyboardReorder=['block-c','block-a','block-b'];
+  await page.getByRole('button',{name:'JSONを表示'}).click();
+  assert.deepEqual(JSON.parse(await page.locator('#dump').textContent()).elements.map(item=>item.id),keyboardReorder,
+    'Keyboard dnd-kit reorder must update the canonical document order');
+  assert.deepEqual(await page.locator('#layers > li').evaluateAll(items=>items.map(item=>item.dataset.id)),keyboardReorder,
+    'Keyboard dnd-kit reorder must update layer order');
+  assert.deepEqual(await frame.locator('[data-spike-id]').evaluateAll(items=>items.map(item=>item.dataset.spikeId)),keyboardReorder,
+    'Keyboard dnd-kit reorder must update GrapesJS component order');
+  await page.getByRole('button',{name:'元に戻す'}).click();
+  await page.getByRole('button',{name:'JSONを表示'}).click();
+  assert.deepEqual(JSON.parse(await page.locator('#dump').textContent()).elements.map(item=>item.id),originalLayerOrder,
+    'Undo after keyboard reorder must restore canonical order');
+  assert.deepEqual(await page.locator('#layers > li').evaluateAll(items=>items.map(item=>item.dataset.id)),
+    originalLayerOrder,'Undo after keyboard reorder must restore the original layer order');
+  assert.deepEqual(await frame.locator('[data-spike-id]').evaluateAll(items=>items.map(item=>item.dataset.spikeId)),
+    originalLayerOrder,'Undo after keyboard reorder must restore GrapesJS component order');
+  assert.equal(await dndAnnouncement.getAttribute('aria-live'),'polite',
+    'dnd-kit screen-reader announcements must remain available through a polite live region');
   // The string label must be inert literal text even if it resembles markup.
   assert.equal(await frame.locator('[data-spike-id="block-c"] strong').count(),0,'Editor parsed a user label as HTML');
   assert((await frame.locator('[data-spike-id="block-c"]').textContent()).includes('<strong>literal</strong>'),
