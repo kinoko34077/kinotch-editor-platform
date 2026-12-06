@@ -99,13 +99,23 @@ try{
         assert(handle&&target,'touch reorder source handle or target is not visible');
         const start={x:handle.x+handle.width/2,y:handle.y+handle.height/2};
         const end={x:target.x+target.width/2,y:target.y+target.height/2};
+        await page.evaluate(()=>{
+          window.__dndPointerTrace=[];
+          for(const type of ['pointerdown','pointermove','pointerup','pointercancel']){
+            document.addEventListener(type,event=>{
+              const item=event.target?.closest?.('#layers li[data-id]');
+              window.__dndPointerTrace.push({type,pointerType:event.pointerType,pointerId:event.pointerId,
+                buttons:event.buttons,x:event.clientX,y:event.clientY,item:item?.dataset.id||null});
+            },true);
+          }
+        });
         const drag=await ctx.newCDPSession(page);
         try{
           await drag.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...start,id:1}]});
-          // dnd-kit 0.5.0 uses a 250 ms touch activation delay; hold still
-          // longer than that so a deliberate handle press is not classified
-          // as the scroll gesture tested above.
-          await new Promise(resolve=>setTimeout(resolve,300));
+          // Wait for the configured dnd-kit accessibility state to confirm
+          // activation; a fixed sleep can be too short on a loaded CI runner.
+          await page.waitForFunction(()=>[...document.querySelectorAll('#layers .layer-drag-handle')]
+            .some(handle=>handle.getAttribute('aria-pressed')==='true'),null,{timeout:5000});
           for(let step=1;step<=8;step++){
             await drag.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{
               x:start.x+(end.x-start.x)*step/8,y:start.y+(end.y-start.y)*step/8,id:1
@@ -115,12 +125,25 @@ try{
           await drag.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
         }finally{await drag.detach();}
         const expectedOrder=['block-c','block-a','block-b'];
-        await within(page.waitForFunction(expected=>{
-          const status=document.querySelector('#status')?.textContent||'';
-          const order=[...document.querySelectorAll('#layers > li')].map(item=>item.dataset.id);
-          return status.includes('dnd-kit:')&&order.length===expected.length&&
-            order.every((id,index)=>id===expected[index]);
-        },expectedOrder,{timeout:8000}),9000,'touch-reorder-settled');
+        try{
+          await within(page.waitForFunction(expected=>{
+            const status=document.querySelector('#status')?.textContent||'';
+            const order=[...document.querySelectorAll('#layers > li')].map(item=>item.dataset.id);
+            return status.includes('dnd-kit:')&&order.length===expected.length&&
+              order.every((id,index)=>id===expected[index]);
+          },expectedOrder,{timeout:8000}),9000,'touch-reorder-settled');
+        }catch(error){
+          const diagnostic=await page.evaluate(()=>({
+            status:document.querySelector('#status')?.textContent||'',
+            order:[...document.querySelectorAll('#layers > li')].map(item=>item.dataset.id),
+            pressed:[...document.querySelectorAll('#layers .layer-drag-handle')].map(handle=>handle.getAttribute('aria-pressed')),
+            liveRegions:[...document.querySelectorAll('[aria-live]')].map(region=>region.textContent),
+            pointerCancels:window.__dndPointerCancels,
+            pointerTrace:window.__dndPointerTrace,
+            activeElement:document.activeElement?.outerHTML?.slice(0,300)||null
+          }));
+          throw new Error(error.message+'; touch-reorder-diagnostic='+JSON.stringify(diagnostic));
+        }
         assert.equal(await page.locator('#layers').getAttribute('data-last-reorder-pointer-type'),'touch',
           'reorder handle did not receive a real Chrome touch pointer');
         assert.equal(await page.evaluate(()=>window.__dndPointerCancels),0,

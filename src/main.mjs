@@ -10,7 +10,7 @@ import grapesjs from 'grapesjs';
 import 'grapesjs/dist/css/grapes.min.css';
 import Moveable from 'moveable';
 import Selecto from 'selecto';
-import { DragDropManager, Draggable, Droppable } from '@dnd-kit/dom';
+import { Accessibility, DragDropManager, Draggable, Droppable } from '@dnd-kit/dom';
 import { GestureGate } from './gesture-gate.mjs';
 import { createLayoutModel } from './layout-model.mjs';
 import './spike.css';
@@ -70,7 +70,10 @@ editor.on('load',()=>{
   // Follow upstream Selecto iframe fixture: drag/key listener belongs to the iframe window,
   // not the body. This avoids lost marquee gestures across GrapesJS' iframe boundary.
   const frameWindow=frameDoc.defaultView;
-  const selecto=new Selecto({container:frameBody,dragContainer:frameWindow,keyContainer:frameWindow,hitRate:0,selectableTargets:[...components()].map(c=>c.getEl()),selectByClick:true,selectFromInside:false,toggleContinueSelect:'shift',dragCondition:()=>false});
+  const selecto=new Selecto({container:frameBody,dragContainer:frameWindow,keyContainer:frameWindow,hitRate:0,
+    // Resolve current GrapesJS nodes per gesture so Selecto cannot retain stale targets after reorder.
+    selectableTargets:[()=>components().map(c=>c.getEl())],
+    selectByClick:true,selectFromInside:false,toggleContinueSelect:'shift',dragCondition:()=>false});
   function initial(target){const id=target?.getAttribute('data-spike-id');return id&&model.elements.find(e=>e.id===id);}
   function chosen(els){const targets=els.filter(el=>el?.matches?.('[data-spike-id]'));
     moveable.target=targets.length===1?targets[0]:(targets.length?targets:[]);
@@ -290,9 +293,40 @@ editor.on('load',()=>{
   // Layer-list dnd-kit remains separate from free-drag on the canvas.
   // A successful drop now changes the same canonical document and component order.
   const list=document.querySelector('#layers');
-  const manager=new DragDropManager();const registers=[];
+  const layerAccessibility=Accessibility.configure({
+    screenReaderInstructions:{
+      draggable:'SpaceまたはEnterで並べ替えを開始します。矢印キーで移動し、Space・Enter・Tabで確定、Escapeで取り消します。'
+    },
+    announcements:{
+      dragstart({operation:{source}}){
+        const label=source?.handle?.getAttribute('aria-label')||'レイヤー';
+        return `「${label}」の並べ替えを開始しました。矢印キーで移動し、SpaceまたはEnterで確定、Escapeで取り消します。`;
+      },
+      dragover({operation:{source,target}}){
+        if(!source||!target)return;
+        if(source.element?.dataset.id===target.element?.dataset.id)return;
+        const sourceLabel=source.handle?.getAttribute('aria-label')||'レイヤー';
+        const targetLabel=target.element?.querySelector('[data-select-id]')?.textContent?.trim()||'対象';
+        return `「${sourceLabel}」を「${targetLabel}」の位置へ移動中です。`;
+      },
+      dragend({operation:{source,target},canceled}){
+        if(!source)return;
+        const sourceLabel=source.handle?.getAttribute('aria-label')||'レイヤー';
+        if(canceled)return `「${sourceLabel}」の並べ替えを取り消しました。`;
+        if(target){
+          const targetLabel=target.element?.querySelector('[data-select-id]')?.textContent?.trim()||'対象';
+          return `「${sourceLabel}」を「${targetLabel}」の位置に移動しました。`;
+        }
+        return `「${sourceLabel}」の並べ替えを終了しました。`;
+      }
+    }
+  });
+  const manager=new DragDropManager({
+    plugins:defaults=>defaults.map(plugin=>plugin===Accessibility?layerAccessibility:plugin)
+  });const registers=[];
   for(const element of seed){const li=document.createElement('li');li.dataset.id=element.id;
     const handle=document.createElement('button');handle.type='button';handle.className='layer-drag-handle';handle.textContent='↕';handle.setAttribute('aria-label',`${element.label} を並べ替え`);
+    handle.setAttribute('aria-roledescription','並べ替え可能');
     // Keyboard-available, explicit multi-select route. Selecto's documented
     // setSelectedTargets API does not itself emit a selection event, so sync both views.
     const label=document.createElement('button');
