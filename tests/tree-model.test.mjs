@@ -262,3 +262,43 @@ test('3000-node generated tree lookup and child order match independent linear r
   m.undo();check();
   m.redo();check();
 });
+
+
+test('same-parent no-op reorder does not change serialized snapshot or Undo history',()=>{
+  const m=createTreeModel(fixture,registry);
+  m.setOverride('card-a','spacing',9);
+  const baseline=m.exportJSON(),revision=m.revision;
+  assert.equal(m.move('card-a','section-b'),false);
+  assert.equal(m.move('section-b','section-a','card-b'),false);
+  assert.equal(m.exportJSON(),baseline);
+  assert.equal(m.revision,revision);
+  assert.equal(m.undo(),true);
+  assert.equal(m.effective('card-a','spacing').value,4);
+});
+
+test('multiple roots reorder to end, then identical end move is a no-op',()=>{
+  const roots=structuredClone(registry);
+  roots.allowMultipleRoots=true;
+  const m=createTreeModel([...structuredClone(fixture),node('other-root','page',null)],roots);
+  assert.equal(m.move('root',null),true);
+  assert.deepEqual(m.children(null).map(n=>n.id),['other-root','root']);
+  const baseline=m.exportJSON(),revision=m.revision;
+  assert.equal(m.move('root',null),false);
+  assert.equal(m.exportJSON(),baseline);
+  assert.equal(m.revision,revision);
+  assert.equal(m.undo(),true);
+  assert.deepEqual(m.children(null).map(n=>n.id),['root','other-root']);
+});
+
+test('no-op reorder after undo preserves redo and root self-before remains invalid',()=>{
+  const m=createTreeModel(fixture,registry);
+  m.setOverride('card-a','spacing',9);
+  assert.equal(m.undo(),true);
+  const baseline=m.exportJSON(),revision=m.revision;
+  assert.equal(m.move('card-a','section-b'),false);
+  assert.throws(()=>m.move('root',null,'root'),/invalid insertion sibling/);
+  assert.equal(m.exportJSON(),baseline);
+  assert.equal(m.revision,revision);
+  assert.equal(m.redo(),true);
+  assert.equal(m.effective('card-a','spacing').value,9);
+});
