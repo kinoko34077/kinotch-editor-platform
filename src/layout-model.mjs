@@ -39,7 +39,9 @@ export function createLayoutModel(initial) {
   const unique = new Set();
   const clone = list => list.map(e => ({ id: e.id, label: e.label, geometry: { ...e.geometry } }));
   let current = initial.map(e => {
-    if (!/^[a-z][a-z0-9-]{0,60}$/.test(e.id) || unique.has(e.id)) throw new TypeError('invalid or duplicate stable id');
+    // The regex coerces undefined/null/objects into strings (e.g. "undefined");
+    // the snapshot parser requires a real string, so validate the type first.
+    if (typeof e.id !== 'string' || !/^[a-z][a-z0-9-]{0,60}$/.test(e.id) || unique.has(e.id)) throw new TypeError('invalid or duplicate stable id');
     unique.add(e.id);
     return { id: e.id, label: String(e.label), geometry: safeGeom(e.geometry) };
   });
