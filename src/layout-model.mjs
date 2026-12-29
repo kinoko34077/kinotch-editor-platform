@@ -86,9 +86,9 @@ export function createLayoutModel(initial) {
   // Order is canonical and undoable; position geometry remains independent for free-layout specimens.
   function reorder(sourceId, beforeId, expectedRevision = revision) {
     if (expectedRevision !== revision) throw new Error('stale state revision');
-    if (sourceId === beforeId) return false;
     const from = current.find(e => e.id === sourceId), to = current.find(e => e.id === beforeId);
     if (!from || !to) throw new TypeError('unknown element');
+    if (sourceId === beforeId) return false;
     const next = current.filter(e => e.id !== sourceId);
     next.splice(next.findIndex(e => e.id === beforeId), 0, from);
     if (next.every((e, i) => e.id === current[i].id)) return false;
