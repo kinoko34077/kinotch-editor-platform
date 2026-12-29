@@ -250,7 +250,10 @@ editor.on('load',()=>{
   }
   function preview(kind,e){if(gate.active?.kind!==kind||!ongoingId)return;
     const g=gate.active.start;
-    const n=kind==='resize'?{...g,width:e.width,height:e.height}: {...g,x:g.x+e.dist[0],y:g.y+e.dist[1]};
+    const d=kind==='resize'?(e.drag?.beforeDist||[0,0]):e.dist;
+    const n=kind==='resize'
+      ?{x:g.x+d[0],y:g.y+d[1],width:e.width,height:e.height}
+      :{...g,x:g.x+d[0],y:g.y+d[1]};
     if(!gate.preview(n))return;
     Object.assign(e.target.style,{left:n.x+'px',top:n.y+'px',width:n.width+'px',height:n.height+'px'});
   }
