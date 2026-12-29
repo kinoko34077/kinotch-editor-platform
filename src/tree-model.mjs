@@ -167,25 +167,30 @@ export function createTreeModel(initial,registry){
     return {value:undefined,origin:'unset',sourceId:null};
   }
   function move(id,parentId,beforeId=null){
+    const node=requireCurrent(id);
+    if(parentId===null){
+      if(!registry.rootTypes.includes(node.typeId)||(!registry.allowMultipleRoots&&node.parentId!==null))
+        throw new TypeError('invalid root move');
+    }else{
+      const parent=requireCurrent(parentId);
+      if(!registry.types[parent.typeId].allowedChildren.includes(node.typeId))
+        throw new TypeError('invalid drop container');
+    }
+    if(beforeId!==null){
+      const before=requireCurrent(beforeId);
+      if(before.id===id||before.parentId!==parentId)throw new TypeError('invalid insertion sibling');
+    }
+    // Read the existing sibling index before cloning or validating a draft.
+    // A semantic no-op must preserve the serialized snapshot and redo history.
+    if(node.parentId===parentId){
+      const siblings=index.children.get(parentId);
+      const at=siblings.indexOf(node);
+      if(beforeId===null?at===siblings.length-1:siblings[at+1]?.id===beforeId)return false;
+    }
     return apply(nodes=>{
-      const node=requireNode(nodes,id);
-      if(parentId===null){
-        if(!registry.rootTypes.includes(node.typeId)||(!registry.allowMultipleRoots&&node.parentId!==null))
-          throw new TypeError('invalid root move');
-        if(node.parentId===null&&beforeId===null)return;
-      }
-      if(parentId!==null){
-        const parent=requireNode(nodes,parentId);
-        if(!registry.types[parent.typeId].allowedChildren.includes(node.typeId))
-          throw new TypeError('invalid drop container');
-      }
-      if(beforeId!==null){
-        const before=requireNode(nodes,beforeId);
-        if(before.id===id||before.parentId!==parentId)throw new TypeError('invalid insertion sibling');
-      }
-      node.parentId=parentId;
       const at=nodes.findIndex(n=>n.id===id);
       const [moving]=nodes.splice(at,1);
+      moving.parentId=parentId;
       const index=beforeId===null?nodes.length:nodes.findIndex(n=>n.id===beforeId);
       nodes.splice(index,0,moving);
     });
