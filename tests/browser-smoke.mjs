@@ -248,6 +248,35 @@ try{
   assert(Math.abs(afterResizeDom.width-original.width)<1&&Math.abs(afterResizeDom.height-original.height)<1,
     'DOM size does not restore after resize Undo '+JSON.stringify({afterResizeDom,original}));
 
+  // The north-west handle must move the origin while preserving the opposite edge.
+  const nwHandle=frame.locator('.moveable-control[data-direction="nw"]').first();
+  const nwBox=await nwHandle.boundingBox();
+  assert(nwBox,'Northwest resize handle missing');
+  const nx=nwBox.x+nwBox.width/2,ny=nwBox.y+nwBox.height/2;
+  const beforeNw=JSON.parse(await page.locator('#dump').textContent());
+  await page.mouse.move(nx,ny);
+  await page.mouse.down();
+  await page.mouse.move(nx-17,ny-13,{steps:10});
+  await page.mouse.up();
+  await page.getByRole('button',{name:'JSONを表示'}).click();
+  const nwState=JSON.parse(await page.locator('#dump').textContent());
+  const nw=nwState.elements.find(e=>e.id==='block-a').geometry;
+  assert.equal(nwState.revision,beforeNw.revision+1,'NW resize must commit once');
+  assert(nw.x<original.x&&nw.y<original.y,'NW resize must move the origin: '+JSON.stringify(nw));
+  assert(Math.abs(nw.x+nw.width-(original.x+original.width))<1&&
+    Math.abs(nw.y+nw.height-(original.y+original.height))<1,
+    'NW resize must preserve the opposite edges: '+JSON.stringify({original,nw}));
+  const nwDom=await frame.locator('[data-spike-id="block-a"]').evaluate(el=>{
+    const style=getComputedStyle(el);
+    return {x:parseFloat(style.left),y:parseFloat(style.top),width:parseFloat(style.width),height:parseFloat(style.height)};
+  });
+  for(const key of ['x','y','width','height'])assert(Math.abs(nwDom[key]-nw[key])<1,
+    'NW model and DOM diverged: '+key+' '+JSON.stringify({nwDom,nw}));
+  await page.getByRole('button',{name:'元に戻す'}).click();
+  await page.getByRole('button',{name:'JSONを表示'}).click();
+  assert.deepEqual(JSON.parse(await page.locator('#dump').textContent()).elements.find(e=>e.id==='block-a').geometry,
+    original,'Undo must restore NW resize origin and size');
+
   // A blank-canvas pointer marquee delegates hit-testing to Selecto public API;
   // no bespoke geometry intersection algorithm is permitted in the adapter.
   const selectionFrame=await frame.frameElement(), selectionBounds=await selectionFrame.boundingBox();
